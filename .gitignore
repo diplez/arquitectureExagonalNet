@@ -1,0 +1,26 @@
+# Build output
+bin/
+obj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Logs
+logs/
+*.log
+
+# dotnet user-secrets
+secrets.json
+
+# Environment
+.env
+appsettings.Local.json
+
+# NuGet
+*.nupkg
+.nuget/
+
+# Rider
+.idea/

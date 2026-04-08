@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="ArquicExagonal/ArquicExagonal.csproj" />
+  <Project Path="Domain/ArquicExagonal.Domain.csproj" />
+  <Project Path="Application/ArquicExagonal.Application.csproj" />
+  <Project Path="Infrastructure/ArquicExagonal.Infrastructure.csproj" />
+</Solution>

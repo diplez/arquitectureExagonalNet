@@ -1,0 +1,11 @@
+@ArquicExagonal_HostAddress = http://localhost:5205
+
+GET {{ArquicExagonal_HostAddress}}/todos/
+Accept: application/json
+
+###
+
+GET {{ArquicExagonal_HostAddress}}/todos/1
+Accept: application/json
+
+###
