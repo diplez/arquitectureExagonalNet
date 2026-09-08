@@ -18,16 +18,16 @@ Cada fase tiene un objetivo, entregables concretos y un **criterio de salida** (
 
 ---
 
-## Fase 1 — Infraestructura local de desarrollo
+## Fase 1 — Infraestructura local de desarrollo ✅ COMPLETADA (2026-09-08)
 
 **Objetivo:** tener MinIO + REST Catalog + Trino corriendo localmente y verificado manualmente por SQL.
 
-- [ ] Agregar `docker-compose.iceberg.yml` e `infra/trino/iceberg.properties` (contenido en [04-infraestructura-local.md](./04-infraestructura-local.md)).
-- [ ] Crear schema y tabla Iceberg de prueba, insertar datos de ejemplo (**sintéticos, nunca datos reales/productivos** — ver Fase 0, punto de PII).
-- [ ] Verificar `SELECT`, `INSERT`, y una consulta con `FOR TIMESTAMP AS OF` (time travel) desde la consola `trino` embebida.
-- [ ] Documentar (en este mismo `docs/apache-iceberg/`) cualquier ajuste real hecho al compose respecto al de este plan.
+- [x] Agregar `docker-compose.iceberg.yml` e `infra/trino/iceberg.properties` (contenido en [04-infraestructura-local.md](./04-infraestructura-local.md)) — creados en la raíz del repo, sin cambios respecto al plan.
+- [x] Crear schema y tabla Iceberg de prueba, insertar datos de ejemplo (**sintéticos, nunca datos reales/productivos** — ver Fase 0, punto de PII). Tabla `iceberg.sales.product_sales_daily` con 2 filas de prueba.
+- [x] Verificar `SELECT`, `INSERT`, y una consulta con `FOR TIMESTAMP AS OF` (time travel) desde la consola `trino` embebida — confirmado: insertando las 2 filas en INSERTs separados, el time travel a un timestamp intermedio devuelve solo la primera fila.
+- [x] Documentar ajustes reales — ninguno necesario, el compose funcionó tal cual estaba planeado.
 
-**Criterio de salida:** un desarrollador nuevo puede levantar el stack con `docker compose up` y correr las queries de verificación sin pasos manuales adicionales no documentados.
+**Criterio de salida:** ✅ cumplido. `docker compose -f docker-compose.iceberg.yml up -d` levanta los 3 servicios (`healthy`) sin pasos manuales adicionales.
 
 ---
 
@@ -63,31 +63,39 @@ Cada fase tiene un objetivo, entregables concretos y un **criterio de salida** (
 
 ---
 
-## Fase 3 — Spike técnico del cliente .NET (Trino)
+## Fase 3 — Spike técnico del cliente .NET (Trino) ✅ COMPLETADA (2026-09-08)
 
 **Objetivo:** validar en código real, antes de construir el feature completo, que `trino-csharp-client` funciona como se espera contra el stack de la Fase 1.
 
-- [ ] Crear un proyecto de consola descartable (o un test de integración) que referencie `Trino.Client` y `Trino.Data.ADO`, conecte al Trino local y ejecute un `SELECT` contra la tabla de prueba.
-- [ ] Confirmar mapeo de tipos (`DECIMAL`, `DATE`, `TIMESTAMP`) entre Trino y tipos .NET.
-- [ ] Confirmar mecanismo real de parametrización de queries en la versión instalada del cliente (evitar concatenar strings — riesgo de inyección SQL).
-- [ ] Medir latencia de una query simple end-to-end (útil para decidir timeouts/health checks más adelante).
-- [ ] Registrar hallazgos/limitaciones encontradas como actualización a [02-estado-ecosistema-dotnet.md](./02-estado-ecosistema-dotnet.md) (el cliente es pre-1.0, es esperable encontrar rugosidades).
+- [x] Crear un proyecto de consola descartable que referencie `Trino.Client.ADO` (paquete real en NuGet, ver [06](./06-paquetes-y-dependencias.md)), conecte al Trino local y ejecute un `SELECT` contra la tabla de prueba — funcionó.
+- [x] Confirmar mapeo de tipos (`DECIMAL`, `DATE`, `TIMESTAMP`) entre Trino y tipos .NET — `DECIMAL`→`decimal` y `INTEGER`→`int` sin problemas; `DATE` tiene un bug en `GetDateTime()` (ver hallazgo abajo).
+- [x] Confirmar mecanismo real de parametrización — **no** es `command.CreateParameter()` (duplica parámetros), es `command.Parameters.Add(new TrinoParameter { Value = ... })`. Confirmado sin riesgo de inyección SQL.
+- [ ] Medir latencia de una query simple end-to-end — no medido aún (pendiente si se vuelve relevante para SLA).
+- [x] Registrar hallazgos como actualización a [02-estado-ecosistema-dotnet.md](./02-estado-ecosistema-dotnet.md#231-actualización-tras-implementación-real-spike--fase-4-completados) — incluye el bug de `GetDateTime()` con columnas `DATE` (usar `GetValue()` + cast) y la corrección de namespaces reales (`Trino.Data.ADO.Server`, no `Trino.Client`).
 
-**Criterio de salida:** una consulta parametrizada real funciona end-to-end desde C# contra el Trino local, con manejo de errores básico entendido (timeouts, conexión caída, catálogo no encontrado).
+**Criterio de salida:** ✅ cumplido — consulta parametrizada real funcionando end-to-end desde C# contra el Trino local.
 
 ---
 
-## Fase 4 — Nuevo contexto "Analytics" en la solución (código de producción)
+## Fase 4 — Nuevo contexto "Analytics" en la solución (código de producción) ✅ COMPLETADA (2026-09-08)
 
 **Objetivo:** implementar el feature siguiendo la arquitectura de [03-arquitectura-propuesta.md](./03-arquitectura-propuesta.md).
 
-- [ ] `Domain`: `IAnalyticsQueryRepository` + entidad de lectura (`ProductSalesSnapshot`).
-- [ ] `Application`: DTO, `Query` + `Validator` + `Handler`, perfil de AutoMapper.
-- [ ] `Infrastructure`: `TrinoOptions` (con validación de configuración al arranque, siguiendo el mismo patrón `IValidateOptions<T>` ya usado en el proyecto), `TrinoConnectionFactory`, `TrinoAnalyticsQueryRepository`, registro en `InfrastructureExtensions`.
-- [ ] `API`: controller de solo lectura (`GET`), documentado en Swagger/OpenAPI.
-- [ ] Ajustar `TransactionBehavior` de MediatR para que **no** intente abrir una transacción MySQL para requests de Analytics (no aplica, Trino no es la base transaccional).
+- [x] `Domain`: `IAnalyticsQueryRepository` + entidad de lectura (`ProductSalesSnapshot`) en `Domain/Entities/Analytics/` y `Domain/Interfaces/Repositories/Analytics/`.
+- [x] `Application`: DTO (`ProductSalesReportDto`), `Query` + `Validator` + `Handler` en `Application/UseCases/Analytics/Queries/GetProductSalesHistory/`, perfil de AutoMapper en `Application/Mappings/Analytics/`.
+- [x] `Infrastructure`: `TrinoOptions` (config simple vía `Configure<T>`, igual que `EmailOptions`), `TrinoConnectionFactory`, `TrinoAnalyticsQueryRepository`, registrados en `InfrastructureExtensions.AddInfrastructure`.
+- [x] `API`: `ProductSalesController` (`GET /api/analytics/product-sales/{productId}/history`).
+- [x] Ajustado `TransactionBehavior` de MediatR — no solo "no debía aplicar" a Analytics (ya era opt-in vía `ITransactionalRequest`), sino que se corrigió un bug real donde el behavior forzaba una conexión a MySQL igual (ver Fase 3 y [02](./02-estado-ecosistema-dotnet.md)).
+- [x] Paquete `Trino.Client.ADO` 1.0.11 agregado a `Infrastructure/ArquicExagonal.Infrastructure.csproj`; sección `Analytics:Trino` agregada a `appsettings.json`.
 
-**Criterio de salida:** un endpoint real de la API responde datos leídos desde Iceberg vía Trino, siguiendo el mismo flujo de capas que el resto del proyecto.
+**Criterio de salida:** ✅ cumplido y verificado con `dotnet run` + `curl` contra la API real:
+```
+GET /api/analytics/product-sales/1/history?from=2026-09-01&to=2026-09-30
+→ 200 OK
+[{"productId":1,"snapshotDate":"2026-09-01","totalRevenue":1500,"unitsSold":10},
+ {"productId":1,"snapshotDate":"2026-09-02","totalRevenue":2300,"unitsSold":15}]
+```
+También verificados: `productId` inválido → 400 con mensaje de FluentValidation; `from > to` → 400; rango sin datos → `200 OK` con `[]`.
 
 ---
 

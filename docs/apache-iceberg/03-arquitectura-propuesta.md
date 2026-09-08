@@ -147,7 +147,7 @@ public class GetProductSalesHistoryQueryHandler
 }
 ```
 
-> El pipeline de `MediatR` (`LoggingBehavior` → `ValidationBehavior` → `TransactionBehavior` → `Handler`) ya documentado para el proyecto aplica igual aquí, salvo que `TransactionBehavior` debe **excluir** los `Query` de Analytics (no hay transacción MySQL que abrir; Trino maneja su propia consistencia). Revisar el behavior existente para que solo envuelva `IRequest` que implementen una marca `ITransactionalRequest` (o filtrar por sufijo `Command`).
+> El pipeline de `MediatR` (`LoggingBehavior` → `ValidationBehavior` → `TransactionBehavior` → `Handler`) ya documentado para el proyecto aplica igual aquí. `TransactionBehavior` ya es opt-in vía `ITransactionalRequest` (los `Query` de Analytics no la implementan), **pero** se encontró y corrigió un bug real: el behavior recibía `IUnitOfWork` por constructor, lo que hacía que MediatR intentara conectar a MySQL (vía `AppDbContext`/`ServerVersion.AutoDetect`) para **cualquier** request, incluidos los no transaccionales. Se corrigió resolviendo `IUnitOfWork` de forma perezosa desde `IServiceProvider` dentro de `Handle()` — ver `Application/Common/Behaviors/TransactionBehavior.cs`. Sin este fix, Analytics fallaba si MySQL no estaba disponible, pese a no depender de MySQL.
 
 ## 3.6 Adaptador de infraestructura (Infrastructure) — Trino
 
@@ -165,7 +165,9 @@ public class TrinoOptions
 
 ```csharp
 // Infrastructure/Analytics/Trino/TrinoConnectionFactory.cs
-using Trino.Client;
+// Verificado con Trino.Client.ADO 1.0.11: las clases reales viven en
+// Trino.Data.ADO.Server (no en Trino.Client, como sugiere el README del repo).
+using Trino.Data.ADO.Server;
 
 public class TrinoConnectionFactory
 {
@@ -176,12 +178,10 @@ public class TrinoConnectionFactory
     {
         var properties = new TrinoConnectionProperties
         {
+            Server = new Uri(_options.Server),
             Catalog = _options.Catalog,
             Schema = _options.Schema,
-            Server = new Uri(_options.Server),
-            Auth = _options.Token is not null
-                ? new TrinoJWTAuth(_options.Token)
-                : null,
+            User = _options.User,
         };
 
         return new TrinoConnection(properties);
@@ -191,6 +191,9 @@ public class TrinoConnectionFactory
 
 ```csharp
 // Infrastructure/Analytics/Repositories/TrinoAnalyticsQueryRepository.cs
+using Trino.Data.ADO;
+using Trino.Data.ADO.Server;
+
 public class TrinoAnalyticsQueryRepository : IAnalyticsQueryRepository
 {
     private readonly TrinoConnectionFactory _connectionFactory;
@@ -202,26 +205,34 @@ public class TrinoAnalyticsQueryRepository : IAnalyticsQueryRepository
         int productId, DateOnly from, DateOnly to, CancellationToken ct)
     {
         using var connection = _connectionFactory.Create();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
+        connection.Open();
+
+        using var command = new TrinoCommand(connection, """
             SELECT product_id, snapshot_date, total_revenue, units_sold
             FROM product_sales_daily
             WHERE product_id = ? AND snapshot_date BETWEEN ? AND ?
             ORDER BY snapshot_date
-            """;
-        // NOTA: usar siempre parámetros (nunca interpolar valores en el SQL) para evitar
-        // inyección SQL, igual que con cualquier otro adaptador de datos del proyecto.
-        command.Parameters.Add(productId);
-        command.Parameters.Add(from.ToDateTime(TimeOnly.MinValue));
-        command.Parameters.Add(to.ToDateTime(TimeOnly.MinValue));
+            """);
+
+        // NOTA (verificado en el spike): command.CreateParameter() duplica el parámetro
+        // al agregarlo a Parameters ("expected N but found 2N"). Hay que instanciar
+        // TrinoParameter directamente. Nunca interpolar valores en el SQL (inyección SQL).
+        command.Parameters.Add(new TrinoParameter { Value = productId });
+        command.Parameters.Add(new TrinoParameter { Value = from.ToDateTime(TimeOnly.MinValue) });
+        command.Parameters.Add(new TrinoParameter { Value = to.ToDateTime(TimeOnly.MinValue) });
 
         var result = new List<ProductSalesSnapshot>();
-        using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
         {
+            // GetDateTime(i) de este cliente exige columnas TIMESTAMP y lanza
+            // ArgumentException con columnas DATE (verificado en el spike);
+            // se lee vía GetValue() + cast para columnas DATE.
+            var snapshotDate = (DateTime)reader.GetValue(1);
+
             result.Add(new ProductSalesSnapshot(
                 reader.GetInt32(0),
-                DateOnly.FromDateTime(reader.GetDateTime(1)),
+                DateOnly.FromDateTime(snapshotDate),
                 reader.GetDecimal(2),
                 reader.GetInt32(3)));
         }
@@ -230,7 +241,7 @@ public class TrinoAnalyticsQueryRepository : IAnalyticsQueryRepository
 }
 ```
 
-> Verificar en el momento de implementar si `Trino.Data.ADO` ya soporta parámetros posicionales (`?`) de forma nativa o si el cliente aún requiere interpolar valores validados manualmente en esta versión pre-1.0 — esto es parte de la Fase 3 (spike) en el plan de implementación.
+> Código verificado end-to-end contra el stack local de la Fase 1 (MinIO + REST Catalog + Trino): el endpoint `GET /api/analytics/product-sales/{productId}/history` responde `200 OK` con datos reales leídos desde Iceberg. Detalle completo de los hallazgos del spike en [02-estado-ecosistema-dotnet.md](./02-estado-ecosistema-dotnet.md#231-actualización-tras-implementación-real-spike--fase-4-completados).
 
 ## 3.7 Registro en DI
 

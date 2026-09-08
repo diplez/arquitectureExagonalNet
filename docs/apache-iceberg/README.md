@@ -1,6 +1,6 @@
 # Apache Iceberg en ArquicExagonal — Plan de Investigación e Implementación
 
-> Estado: **Propuesta / Investigación**. No implementado aún.
+> Estado: **En implementación**. Fases 1, 3 y 4 completadas y verificadas end-to-end (2026-09-08): infraestructura local (MinIO + REST Catalog + Trino), spike del cliente .NET y el feature real (`GET /api/analytics/product-sales/{productId}/history`) funcionando contra datos reales de Iceberg. Pendientes: Fase 0 (validación formal de negocio — se avanzó igual a pedido explícito), Fase 2 (ingesta real desde MySQL), Fase 5-7 (tests, observabilidad, producción). Ver [05-plan-implementacion-fases.md](./05-plan-implementacion-fases.md) para el detalle actualizado.
 > Fecha: 2026-09-08
 
 ## Índice

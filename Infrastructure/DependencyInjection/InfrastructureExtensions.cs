@@ -1,5 +1,8 @@
 using ArquicExagonal.Domain.Interfaces.Repositories;
+using ArquicExagonal.Domain.Interfaces.Repositories.Analytics;
 using ArquicExagonal.Domain.Interfaces.Services;
+using ArquicExagonal.Infrastructure.Analytics.Repositories;
+using ArquicExagonal.Infrastructure.Analytics.Trino;
 using ArquicExagonal.Infrastructure.Persistence.Context;
 using ArquicExagonal.Infrastructure.Persistence.Repositories;
 using ArquicExagonal.Infrastructure.Persistence.UnitOfWork;
@@ -48,6 +51,12 @@ public static class InfrastructureExtensions
         services.Configure<EmailOptions>(
             configuration.GetSection(EmailOptions.SectionName));
         services.AddScoped<IEmailService, SmtpEmailService>();
+
+        // Analytics (Iceberg vía Trino)
+        services.Configure<TrinoOptions>(
+            configuration.GetSection(TrinoOptions.SectionName));
+        services.AddSingleton<TrinoConnectionFactory>();
+        services.AddScoped<IAnalyticsQueryRepository, TrinoAnalyticsQueryRepository>();
 
         return services;
     }

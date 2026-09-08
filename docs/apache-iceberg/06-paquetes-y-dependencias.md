@@ -2,15 +2,18 @@
 
 ## 6.1 Paquetes NuGet (proyecto `Infrastructure`)
 
-| Paquete | Propósito |
-|---|---|
-| `Trino.Client` | SDK base del cliente C# de Trino (conexión, autenticación, ejecución de queries). |
-| `Trino.Data.ADO` | Wrapper ADO.NET (`DbConnection`, `DbCommand`, `IDataReader`) sobre `Trino.Client`. |
-| `Trino.Client.Auth` (opcional) | Proveedores de autenticación adicionales (JWT, OAuth2, Kerberos) si el Trino de destino lo requiere. |
-| `Polly` | Ya es dependencia del proyecto — reutilizar para reintentos/circuit breaker en las llamadas a Trino. |
-| `Microsoft.Extensions.Options.DataAnnotations` | Ya usado para `IValidateOptions<T>` — reutilizar para validar `TrinoOptions` al arranque. |
+| Paquete (NuGet.org) | Versión instalada | Propósito |
+|---|---|---|
+| `Trino.Client.ADO` | 1.0.11 | Wrapper ADO.NET (`TrinoConnection`, `TrinoCommand`, `TrinoDataReader`) — namespace real `Trino.Data.ADO` / `Trino.Data.ADO.Server`. **Este es el paquete a instalar directamente.** |
+| `Trino.Client.CSharp` | 0.0.11 (dependencia transitiva) | SDK base (protocolo de statements, autenticación, tipos) — namespace `Trino.Client`. Se instala solo al instalar `Trino.Client.ADO`, no hace falta referenciarlo a mano. |
+| `Polly` | 8.5.2 (ya presente) | Reutilizar para reintentos/circuit breaker en las llamadas a Trino (pendiente, Fase 6). |
 
-> Nota: como `trino-csharp-client` aún no publica en NuGet.org de forma oficial en algunas versiones, verificar en el momento de implementar si requiere compilar desde fuente (`nuget pack` local) o si ya hay feed oficial disponible. Documentar la fuente exacta usada en este mismo archivo cuando se resuelva.
+**Confirmado en este proyecto** (`Infrastructure/ArquicExagonal.Infrastructure.csproj`):
+```xml
+<PackageReference Include="Trino.Client.ADO" Version="1.0.11" />
+```
+
+> Importante: los nombres `Trino.Client` / `Trino.Data.ADO` que usa el README del repo [`trinodb/trino-csharp-client`](https://github.com/trinodb/trino-csharp-client) **no son los IDs publicados en NuGet.org** — ahí están como `Trino.Client.CSharp` y `Trino.Client.ADO` (owner `pankajsharma0508`). También existe un fork mantenido por la comunidad (`Trino.Core` / `Trino.Ado`, owner `PaulHatcherian`) como alternativa si el paquete usado aquí deja de mantenerse. Ver hallazgos completos de API real (namespaces, parametrización, bug de columnas `DATE`) en [02-estado-ecosistema-dotnet.md](./02-estado-ecosistema-dotnet.md#231-actualización-tras-implementación-real-spike--fase-4-completados).
 
 ## 6.2 Paquetes NuGet (proyecto `Domain`)
 
