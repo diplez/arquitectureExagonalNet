@@ -13,6 +13,7 @@ Template de arquitectura hexagonal (Ports & Adapters) en .NET 10, con Entity Fra
 - [Configuración inicial](#configuración-inicial)
 - [Ejecutar el proyecto](#ejecutar-el-proyecto)
 - [Migraciones de base de datos](#migraciones-de-base-de-datos)
+- [Analítica con Apache Iceberg](#analítica-con-apache-iceberg)
 - [Tecnologías y paquetes](#tecnologías-y-paquetes)
 - [Estándares de código](#estándares-de-código)
 - [Cómo agregar un nuevo caso de uso](#cómo-agregar-un-nuevo-caso-de-uso)
@@ -62,10 +63,17 @@ La arquitectura hexagonal (también llamada Ports & Adapters) coloca el **Domini
 ArquicExagonal/
 ├── ArquicExagonal.slnx
 │
+├── docker-compose.iceberg.yml               # Stack local: MinIO + REST Catalog + Trino (Iceberg)
+├── infra/
+│   └── trino/
+│       └── iceberg.properties                # Catálogo Iceberg vía REST para Trino
+│
 ├── Domain/                                  # Núcleo puro — sin paquetes externos
 │   ├── Entities/
 │   │   ├── BaseEntity.cs                    # Id + DomainEvents base
-│   │   └── Product.cs                       # Ejemplo de entidad
+│   │   ├── Product.cs                       # Ejemplo de entidad
+│   │   └── Analytics/
+│   │       └── ProductSalesSnapshot.cs      # Proyección de solo lectura (lago Iceberg)
 │   ├── Events/
 │   │   └── IDomainEvent.cs
 │   ├── Exceptions/
@@ -75,7 +83,9 @@ ArquicExagonal/
 │       ├── Repositories/
 │       │   ├── IRepository.cs               # Contrato genérico de repositorio
 │       │   ├── IUnitOfWork.cs               # Manejo de transacciones
-│       │   └── IProductRepository.cs        # Puerto específico de Product
+│       │   ├── IProductRepository.cs        # Puerto específico de Product
+│       │   └── Analytics/
+│       │       └── IAnalyticsQueryRepository.cs  # Puerto de solo lectura hacia Iceberg
 │       └── Services/
 │           └── IEmailService.cs             # Puerto de salida para email
 │
@@ -86,23 +96,33 @@ ArquicExagonal/
 │   │       ├── ValidationBehavior.cs        # Paso 2 — FluentValidation automático
 │   │       └── TransactionBehavior.cs       # Paso 3 — transacciones opt-in
 │   ├── DTOs/
-│   │   └── ProductDto.cs
+│   │   ├── ProductDto.cs
+│   │   └── Analytics/
+│   │       └── ProductSalesReportDto.cs
 │   ├── Mappings/
-│   │   └── ProductMappingProfile.cs         # Perfil AutoMapper
+│   │   ├── ProductMappingProfile.cs         # Perfil AutoMapper
+│   │   └── Analytics/
+│   │       └── ProductSalesMappingProfile.cs
 │   ├── UseCases/
-│   │   └── Products/
-│   │       ├── Commands/
-│   │       │   └── CreateProduct/
-│   │       │       ├── CreateProductCommand.cs
-│   │       │       ├── CreateProductCommandHandler.cs
-│   │       │       └── CreateProductCommandValidator.cs
+│   │   ├── Products/
+│   │   │   ├── Commands/
+│   │   │   │   └── CreateProduct/
+│   │   │   │       ├── CreateProductCommand.cs
+│   │   │   │       ├── CreateProductCommandHandler.cs
+│   │   │   │       └── CreateProductCommandValidator.cs
+│   │   │   └── Queries/
+│   │   │       ├── GetProductById/
+│   │   │       │   ├── GetProductByIdQuery.cs
+│   │   │       │   └── GetProductByIdQueryHandler.cs
+│   │   │       └── GetAllProducts/
+│   │   │           ├── GetAllProductsQuery.cs
+│   │   │           └── GetAllProductsQueryHandler.cs
+│   │   └── Analytics/
 │   │       └── Queries/
-│   │           ├── GetProductById/
-│   │           │   ├── GetProductByIdQuery.cs
-│   │           │   └── GetProductByIdQueryHandler.cs
-│   │           └── GetAllProducts/
-│   │               ├── GetAllProductsQuery.cs
-│   │               └── GetAllProductsQueryHandler.cs
+│   │           └── GetProductSalesHistory/      # Solo lectura, sin ITransactionalRequest
+│   │               ├── GetProductSalesHistoryQuery.cs
+│   │               ├── GetProductSalesHistoryQueryValidator.cs
+│   │               └── GetProductSalesHistoryQueryHandler.cs
 │   └── DependencyInjection/
 │       └── ApplicationExtensions.cs
 │
@@ -118,6 +138,12 @@ ArquicExagonal/
 │   │   │   └── ProductRepository.cs
 │   │   └── UnitOfWork/
 │   │       └── UnitOfWork.cs
+│   ├── Analytics/
+│   │   ├── Trino/
+│   │   │   ├── TrinoOptions.cs
+│   │   │   └── TrinoConnectionFactory.cs
+│   │   └── Repositories/
+│   │       └── TrinoAnalyticsQueryRepository.cs  # Adaptador Iceberg vía Trino
 │   ├── Services/
 │   │   └── Email/
 │   │       └── SmtpEmailService.cs          # Adaptador SMTP de IEmailService
@@ -126,7 +152,8 @@ ArquicExagonal/
 │
 └── ArquicExagonal/                          # Capa API (presentación)
     ├── Controllers/
-    │   └── ProductsController.cs
+    │   ├── ProductsController.cs
+    │   └── ProductSalesController.cs        # Analítica (Iceberg vía Trino)
     ├── Middleware/
     │   └── ExceptionMiddleware.cs           # Manejo global → RFC 7807 ProblemDetails
     ├── Program.cs                           # Bootstrap limpio
@@ -247,6 +274,30 @@ dotnet ef migrations remove \
 
 ---
 
+## Analítica con Apache Iceberg
+
+El proyecto incluye un contexto adicional de solo lectura (`Analytics`) que consulta un lago de datos [Apache Iceberg](https://iceberg.apache.org/) a través de [Trino](https://trino.io/), independiente del dominio transaccional (`Product`/MySQL). Sirve como ejemplo de cómo agregar un puerto de salida "de solo lectura" sin acoplar `Domain`/`Application` al motor de consulta.
+
+Plan de investigación e implementación completo, con hallazgos reales de la librería cliente: [`docs/apache-iceberg/`](./docs/apache-iceberg/README.md).
+
+### Levantar el stack de Iceberg localmente
+
+```bash
+docker compose -f docker-compose.iceberg.yml up -d
+```
+
+Esto levanta MinIO (S3), el REST Catalog de Iceberg y Trino (`localhost:8080`). Para crear la tabla de ejemplo y datos sintéticos, ver la consola `trino` embebida en [docs/apache-iceberg/04-infraestructura-local.md](./docs/apache-iceberg/04-infraestructura-local.md).
+
+### Endpoint de ejemplo
+
+```
+GET /api/analytics/product-sales/{productId}/history?from=2026-09-01&to=2026-09-30
+```
+
+Requiere la sección `Analytics:Trino` en `appsettings.json` (host, catálogo, schema de Trino) y el stack de Docker corriendo.
+
+---
+
 ## Tecnologías y paquetes
 
 | Paquete                                    | Capa           | Propósito                              |
@@ -257,6 +308,7 @@ dotnet ef migrations remove \
 | `Pomelo.EntityFrameworkCore.MySql`         | Infrastructure | ORM para MySQL                         |
 | `MailKit`                                  | Infrastructure | Envío de email vía SMTP                |
 | `Polly`                                    | Infrastructure | Retry policies en EF Core              |
+| `Trino.Client.ADO`                         | Infrastructure | Cliente ADO.NET para consultar Iceberg vía Trino (Analytics) |
 | `Serilog.AspNetCore`                       | API            | Logging estructurado                   |
 | `Scalar.AspNetCore`                        | API            | UI de documentación OpenAPI            |
 | `Microsoft.AspNetCore.OpenApi`             | API            | Generación de spec OpenAPI nativa      |
@@ -595,6 +647,7 @@ CAMBIOS:
 | `Jwt`                            | `Issuer`, `Audience`, `SecretKey`          | Configuración de tokens JWT          |
 | `Jwt`                            | `ExpiryMinutes`                            | Duración del token en minutos        |
 | `Cors`                           | `AllowedOrigins`                           | Orígenes permitidos (array)          |
+| `Analytics:Trino`                | `Server`, `Catalog`, `Schema`, `User`      | Conexión a Trino para consultar Iceberg |
 | `Serilog`                        | `MinimumLevel`                             | Nivel mínimo de logging              |
 
 Las configuraciones sensibles (`Password`, `SecretKey`) deben ser provistas vía variables de entorno o secrets manager en producción — **nunca** hardcodeadas en el repositorio.
